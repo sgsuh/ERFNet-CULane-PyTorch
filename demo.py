@@ -16,6 +16,7 @@ import argparse
 
 from models.erfnet import LaneNet
 from utils.checkpoint import load_encoder, load_state_dict
+from utils.lane_fit import fit_lanes
 
 class_color = [(255, 255, 0), (255, 0, 0), (0, 0, 255), (0, 255, 255)]
 
@@ -41,6 +42,13 @@ def make_parser():
                         default="")
     parser.add_argument("--seg_decoder_path",
                         default="")
+    parser.add_argument("--threshold",
+                        default=0.3,
+                        type=float,
+                        help="minimum lane probability to accept a pixel as a lane")
+    parser.add_argument("--fit",
+                        action="store_true",
+                        help="fit a straight line to each lane (not suitable for curves)")
     
     return parser.parse_args()
 
@@ -101,8 +109,13 @@ def main():
         est_pred = est_output[0].cpu().numpy()
         seg_pred = seg_output[0].cpu().numpy()
 
-        est_pred[est_pred < 0.5] = 0
-        idx_max = np.argmax(est_pred, axis = 2).astype(np.int32)
+        # Compare Only Lane Probabilities (Background is Excluded)
+        lane_pred = est_pred[:, :, 1:]
+        idx_max = np.argmax(lane_pred, axis = 2).astype(np.int32) + 1
+        idx_max[np.max(lane_pred, axis = 2) < args.threshold] = 0
+
+        if args.fit:
+            idx_max = fit_lanes(idx_max, lane_pred)
 
         im[idx_max == 1] = class_color[0]
         im[idx_max == 2] = class_color[1]
