@@ -15,6 +15,7 @@ import LogLoader
 import argparse 
 
 from models.erfnet import LaneNet
+from utils.checkpoint import load_encoder, load_state_dict
 
 class_color = [(255, 255, 0), (255, 0, 0), (0, 0, 255), (0, 255, 255)]
 
@@ -59,9 +60,9 @@ def main():
     est_decoder = model.est_decoder
     seg_decoder = model.seg_decoder
 
-    encoder.load_state_dict(torch.load(encoder_path))
-    est_decoder.load_state_dict(torch.load(est_decoder_path))
-    seg_decoder.load_state_dict(torch.load(seg_decoder_path))
+    load_encoder(encoder, encoder_path)
+    est_decoder.load_state_dict(load_state_dict(est_decoder_path))
+    seg_decoder.load_state_dict(load_state_dict(seg_decoder_path))
 
     model.requires_grad_(False)
     model.eval()

@@ -26,6 +26,7 @@ from utils.meters import MeterBuffer, gpu_mem_usage
 from utils.logger import set_logger
 from utils.sampler import InfiniteSampler
 from utils.data_prefetcher import DataPrefetcher
+from utils.checkpoint import load_encoder, load_state_dict
 
 from models.erfnet import ERFNet
 
@@ -61,14 +62,14 @@ class Trainer:
         seg_net = ERFNet(4)
 
         try:
-            est_net.encoder.load_state_dict(torch.load(self.args.encoder_path, map_location = self.device), strict = False)
-            est_net.decoder.load_state_dict(torch.load(self.args.est_decoder_path, map_location = self.device), strict = False)
+            load_encoder(est_net.encoder, self.args.encoder_path, map_location = self.device, strict = False)
+            est_net.decoder.load_state_dict(load_state_dict(self.args.est_decoder_path, map_location = self.device), strict = False)
         except RuntimeError as e:
             logger.warning('Ignoring {}'.format(e))
 
         try:
-            seg_net.encoder.load_state_dict(torch.load(self.args.encoder_path, map_location = self.device), strict = False)
-            seg_net.decoder.load_state_dict(torch.load(self.args.seg_decoder_path, map_location = self.device), strict = False)
+            load_encoder(seg_net.encoder, self.args.encoder_path, map_location = self.device, strict = False)
+            seg_net.decoder.load_state_dict(load_state_dict(self.args.seg_decoder_path, map_location = self.device), strict = False)
         except RuntimeError as e:
             logger.warning('Ignoring {}'.format(e))
 

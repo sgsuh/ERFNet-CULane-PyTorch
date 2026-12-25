@@ -10,6 +10,7 @@ import onnx
 import argparse 
 
 from models.erfnet import LaneNet
+from utils.checkpoint import load_encoder, load_state_dict
 
 def make_parser():
     parser = argparse.ArgumentParser()
@@ -35,9 +36,9 @@ if __name__ == "__main__":
 
     model = LaneNet(num_class)
 
-    model.encoder.load_state_dict(torch.load(encoder_path)['state_dict'])
-    model.est_decoder.load_state_dict(torch.load(est_decoder_path)['state_dict'])
-    model.seg_decoder.load_state_dict(torch.load(seg_decoder_path)['state_dict'])
+    load_encoder(model.encoder, encoder_path)
+    model.est_decoder.load_state_dict(load_state_dict(est_decoder_path))
+    model.seg_decoder.load_state_dict(load_state_dict(seg_decoder_path))
 
     model.cuda()
 
