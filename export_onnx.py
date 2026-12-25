@@ -5,6 +5,7 @@ Python: 3.7
 PyTorch: 1.8
 """
 
+import os
 import torch
 import onnx
 import argparse 
@@ -23,6 +24,10 @@ def make_parser():
                         default="")
     parser.add_argument("--onnx_path",
                         default="")
+    parser.add_argument("--batch_size",
+                        default=2,
+                        type=int,
+                        help="fixed batch size of the exported model (cpp/ needs 1)")
     
     return parser.parse_args()
 
@@ -45,7 +50,7 @@ if __name__ == "__main__":
     model.requires_grad_(False)
     model.eval()
 
-    dummy_input = torch.randn(2, 272, 960, 3).cuda()
+    dummy_input = torch.randn(args.batch_size, 272, 960, 3).cuda()
 
     onnx_path = args.onnx_path
 
@@ -53,3 +58,10 @@ if __name__ == "__main__":
 
     onnx_model = onnx.load(onnx_path)
     onnx.checker.check_model(onnx_model)
+
+    # Recent PyTorch Versions Store Weights in a Separate File, so Merge them into a Single File
+    external_path = onnx_path + '.data'
+
+    if os.path.isfile(external_path):
+        onnx.save(onnx_model, onnx_path)
+        os.remove(external_path)
