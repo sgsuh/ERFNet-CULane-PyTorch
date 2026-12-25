@@ -12,6 +12,13 @@ namespace {
 constexpr int kMinPoints = 20;
 constexpr int kNumIterations = 4;
 
+// A curve is used only if the lane is long, clearly bent and fitted better than a straight line
+constexpr int kCurveMinRows = 60;
+constexpr double kCurveMinBend = 5.0;
+constexpr double kCurveMaxCostRatio = 0.8;
+constexpr double kCurveRidge = 1e-3;
+constexpr std::array<int, 4> kCurveHorizonOffsets = {3, 8, 15, 30};
+
 struct Sample {
     int x;
     int y;
@@ -144,11 +151,15 @@ std::vector<Sample> CollectSamples(const cv::Mat& lane_map, const cv::Mat& prob,
     return samples;
 }
 
-std::optional<Line> FitLine(std::vector<Sample>& samples, int height, double min_length)
+// Repeat fitting and outlier rejection. update() fits kept samples and sets dist of all samples.
+template <typename Update>
+std::optional<Stats> FitRobust(std::vector<Sample>& samples, const Update& update)
 {
-    const double half = height / 2.0;
-    double a = 0.0, b = 0.0;
     std::vector<double> kept;
+
+    for (Sample& s : samples) {
+        s.keep = true;
+    }
 
     for (int i = 0; i < kNumIterations; ++i) {
         const Stats stats = GetStats(samples);
@@ -157,14 +168,10 @@ std::optional<Line> FitLine(std::vector<Sample>& samples, int height, double min
             return std::nullopt;
         }
 
-        SolveLine(samples, a, b);
-
-        const double norm = std::sqrt(1.0 + (a / half) * (a / half));
+        update();
         kept.clear();
 
-        for (Sample& s : samples) {
-            s.dist = std::abs(a * s.u + b - s.x) / norm;
-
+        for (const Sample& s : samples) {
             if (s.keep) {
                 kept.push_back(s.dist);
             }
@@ -183,16 +190,149 @@ std::optional<Line> FitLine(std::vector<Sample>& samples, int height, double min
         return std::nullopt;
     }
 
-    const double dy = stats.y_bottom - stats.y_top;
+    return stats;
+}
 
-    if (std::hypot(a / half * dy, dy) < min_length) {
+double FitCost(const std::vector<Sample>& samples)
+{
+    double cost = 0.0, sw = 0.0;
+
+    for (const Sample& s : samples) {
+        const double dist = std::min(s.dist, 12.0);
+        cost += dist * dist * s.weight;
+        sw += s.weight;
+    }
+
+    return cost / sw;
+}
+
+// Fit x = a * u + b + c / (y - h), straight near the vehicle and bent near the horizon h
+std::optional<Line> FitCurve(std::vector<Sample>& samples, double line_cost, const cv::Size& size, double min_length)
+{
+    const double half = size.height / 2.0;
+    const int y_first = samples.front().y;  // Samples are in row order
+    double best_cost = kCurveMaxCostRatio * line_cost;
+    std::optional<Stats> best_stats;
+    cv::Vec3d best_coef;
+    int best_horizon = 0;
+
+    for (const int offset : kCurveHorizonOffsets) {
+        const int horizon = y_first - offset;
+        cv::Vec3d coef;
+
+        const std::optional<Stats> stats = FitRobust(samples, [&] {
+            cv::Matx33d normal = cv::Matx33d::eye() * 1e-9;
+            cv::Vec3d target(0.0, 0.0, 0.0);
+            double sw = 0.0;
+
+            for (const Sample& s : samples) {
+                if (s.keep) {
+                    const cv::Vec3d basis(s.u, 1.0, 10.0 / (s.y - horizon));
+                    normal += (basis * s.weight) * basis.t();
+                    target += basis * (s.weight * s.x);
+                    sw += s.weight;
+                }
+            }
+
+            normal(2, 2) += kCurveRidge * sw;
+            coef = normal.solve(target, cv::DECOMP_LU);
+
+            for (Sample& s : samples) {
+                const double inverse = 10.0 / (s.y - horizon);
+                const double slope = coef[0] / half - coef[2] * inverse * inverse / 10.0;
+                s.dist = std::abs(coef[0] * s.u + coef[1] + coef[2] * inverse - s.x) / std::sqrt(1.0 + slope * slope);
+            }
+        });
+
+        if (!stats) {
+            continue;
+        }
+
+        const double cost = FitCost(samples);
+
+        if (best_stats ? cost < best_cost : cost <= best_cost) {
+            best_cost = cost;
+            best_stats = stats;
+            best_coef = coef;
+            best_horizon = horizon;
+        }
+    }
+
+    if (!best_stats) {
+        return std::nullopt;
+    }
+
+    const auto x_at = [&](int y) {
+        return best_coef[0] * (y - half) / half + best_coef[1] + best_coef[2] * 10.0 / std::max(y - best_horizon, 1);
+    };
+    const int y_top = best_stats->y_top;
+    const int dy = best_stats->y_bottom - y_top;
+
+    if (dy + 1 < kCurveMinRows) {
+        return std::nullopt;
+    }
+
+    const double x_top = x_at(y_top);
+    const double slope = (x_at(y_top + dy) - x_top) / dy;
+    double bend = 0.0;
+
+    for (int i = 0; i <= dy; ++i) {
+        bend = std::max(bend, std::abs(x_at(y_top + i) - (x_top + slope * i)));
+    }
+
+    if (bend / std::sqrt(1.0 + slope * slope) < kCurveMinBend || std::hypot(slope * dy, dy) < min_length) {
+        return std::nullopt;
+    }
+
+    // Extend the curve to the bottom of the image
+    Line line;
+
+    for (int y = y_top; y < size.height; ++y) {
+        const double x = x_at(y);
+
+        if (x > -size.width && x < 2 * size.width) {
+            line.emplace_back(static_cast<int>(std::nearbyint(x)), y);
+        }
+    }
+
+    return line;
+}
+
+std::optional<Line> FitLine(std::vector<Sample>& samples, const cv::Size& size, const FitParams& params)
+{
+    const int height = size.height;
+    const double half = height / 2.0;
+    double a = 0.0, b = 0.0;
+
+    const std::optional<Stats> stats = FitRobust(samples, [&] {
+        SolveLine(samples, a, b);
+        const double norm = std::sqrt(1.0 + (a / half) * (a / half));
+
+        for (Sample& s : samples) {
+            s.dist = std::abs(a * s.u + b - s.x) / norm;
+        }
+    });
+
+    if (!stats) {
+        return std::nullopt;
+    }
+
+    if (params.curve) {
+        if (std::optional<Line> curve = FitCurve(samples, FitCost(samples), size, params.min_length)) {
+            return curve;
+        }
+    }
+
+    const double dy = stats->y_bottom - stats->y_top;
+
+    if (std::hypot(a / half * dy, dy) < params.min_length) {
         return std::nullopt;
     }
 
     // Extend the line to the bottom of the image
     const auto x_at = [&](int y) { return static_cast<int>(std::nearbyint(a * (y - half) / half + b)); };
 
-    return Line{{x_at(stats.y_top), stats.y_top}, {x_at(height - 1), height - 1}};
+    return Line{{x_at(stats->y_top), stats->y_top}, {x_at(height - 1), height - 1}};
 }
 
 }  // namespace
@@ -211,7 +351,7 @@ Lines FitLanes(const cv::Mat& lane_map, const cv::Mat& lane_prob, const FitParam
         }
 
         std::vector<Sample> samples = CollectSamples(lane_map, lane_prob, i + 1, boxes[i], params.min_area);
-        lines[i] = FitLine(samples, lane_map.rows, params.min_length);
+        lines[i] = FitLine(samples, lane_map.size(), params);
     }
 
     return lines;
@@ -223,8 +363,7 @@ cv::Mat DrawLines(const Lines& lines, const cv::Size& size, int thickness)
 
     for (int i = 0; i < kNumLanes; ++i) {
         if (lines[i]) {
-            const std::vector<cv::Point> points = {lines[i]->top, lines[i]->bottom};
-            cv::polylines(output, points, false, cv::Scalar(i + 1), thickness);
+            cv::polylines(output, *lines[i], false, cv::Scalar(i + 1), thickness);
         }
     }
 

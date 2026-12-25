@@ -43,6 +43,7 @@ Remove the cache directory when the versions in `Dockerfile` are changed.
 | `--root` | directory prepended to the paths of an image list |
 | `--threshold` | minimum lane probability (default 0.3) |
 | `--fit` | fit a straight line to each lane, not suitable for curves |
+| `--curve` | same as `--fit`, but fit a curve to clearly bent lanes |
 | `--output` | directory to save overlay images |
 | `--save_mask` | save lane maps (0: background, 1 ~ 4: L2, L1, R1, R2) instead of overlay images |
 | `--show` | show overlay images in a window (needs access to a display) |
@@ -55,5 +56,5 @@ Options with a value must be written as `--name=value`.
 ### Library
 
 `erfnet::LaneDetector` in `include/lane_detector.h` takes a BGR frame and returns the lane map and, when `fit` is
-enabled, the line of each lane. `erfnet::ToFrame` converts a line to the coordinates of
+enabled, the line of each lane as points from top to bottom. `erfnet::ToFrame` converts a line to the coordinates of
 the original frame.

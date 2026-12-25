@@ -24,6 +24,7 @@ const char* kKeys =
     "{root        |      | directory prepended to the paths of an image list }"
     "{threshold   | 0.3  | minimum lane probability }"
     "{fit         |      | fit a straight line to each lane (not suitable for curves) }"
+    "{curve       |      | same as --fit, but fit a curve to clearly bent lanes }"
     "{provider    | tensorrt | tensorrt, cuda or cpu }"
     "{precision   | fp16 | fp16 or fp32, tensorrt only }"
     "{cache       |      | directory to save tensorrt engines, which take long to build }"
@@ -147,7 +148,8 @@ int Run(int argc, char** argv)
     erfnet::DetectorConfig config;
     config.model_path = parser.get<std::string>("model");
     config.threshold = parser.get<float>("threshold");
-    config.fit = parser.has("fit");
+    config.fit_params.curve = parser.has("curve");
+    config.fit = parser.has("fit") || config.fit_params.curve;
     config.provider = ParseProvider(parser.get<std::string>("provider"));
     config.cache_dir = parser.get<std::string>("cache");
 

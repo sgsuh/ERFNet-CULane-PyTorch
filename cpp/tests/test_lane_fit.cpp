@@ -34,16 +34,40 @@ int main()
 
     const erfnet::Lines lines = erfnet::FitLanes(map, prob);
     CHECK(!lines[0] && !lines[1] && lines[2] && !lines[3]);
-    CHECK(std::abs(lines[2]->top.y - 100) <= 3 && std::abs(lines[2]->top.x - 500) <= 3);
-    CHECK(lines[2]->bottom.y == 269 && std::abs(lines[2]->bottom.x - 669) <= 3);
+    CHECK(std::abs(lines[2]->front().y - 100) <= 3 && std::abs(lines[2]->front().x - 500) <= 3);
+    CHECK(lines[2]->back().y == 269 && std::abs(lines[2]->back().x - 669) <= 3);
 
     const cv::Mat drawn = erfnet::DrawLines(lines, size, 4);
     CHECK(drawn.at<uchar>(160, 560) == 3 && drawn.at<uchar>(22, 102) == 0);
 
+    // A curve is fitted only to the bent lane and only if it is enabled
+    const auto curve_x = [](int y) { return 300.0 + 1.0 * y + 1500.0 / (y - 80); };
+    std::vector<cv::Point> bent;
+
+    for (int y = 90; y <= 220; ++y) {
+        bent.emplace_back(cvRound(curve_x(y)), y);
+    }
+
+    map.setTo(0);
+    cv::polylines(map, bent, false, cv::Scalar(3), 4);
+    cv::line(map, {300, 100}, {100, 250}, cv::Scalar(2), 4);
+
+    erfnet::FitParams params;
+    CHECK(erfnet::FitLanes(map, prob, params)[2]->size() == 2);
+    params.curve = true;
+    const erfnet::Lines curves = erfnet::FitLanes(map, prob, params);
+    CHECK(curves[1] && curves[1]->size() == 2);
+    CHECK(curves[2] && curves[2]->size() > 100 && curves[2]->back().y == 269);
+
+    for (const cv::Point& p : *curves[2]) {
+        // The extended part is less accurate because the curvature is regularized
+        CHECK(p.y < 100 || std::abs(p.x - curve_x(p.y)) <= (p.y <= 220 ? 5 : 12));
+    }
+
     // Lane map covers the lower half of the frame
     const erfnet::Line line = erfnet::ToFrame({{0, 0}, {959, 269}}, cv::Size(1920, 1080));
-    CHECK(std::abs(line.top.x) <= 1 && std::abs(line.top.y - 540) <= 1);
-    CHECK(std::abs(line.bottom.x - 1919) <= 1 && std::abs(line.bottom.y - 1079) <= 1);
+    CHECK(std::abs(line.front().x) <= 1 && std::abs(line.front().y - 540) <= 1);
+    CHECK(std::abs(line.back().x - 1919) <= 1 && std::abs(line.back().y - 1079) <= 1);
 
     return EXIT_SUCCESS;
 }

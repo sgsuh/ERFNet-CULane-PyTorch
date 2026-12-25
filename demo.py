@@ -49,6 +49,9 @@ def make_parser():
     parser.add_argument("--fit",
                         action="store_true",
                         help="fit a straight line to each lane (not suitable for curves)")
+    parser.add_argument("--curve",
+                        action="store_true",
+                        help="same as --fit, but fit a curve to clearly bent lanes")
     
     return parser.parse_args()
 
@@ -114,8 +117,8 @@ def main():
         idx_max = np.argmax(lane_pred, axis = 2).astype(np.int32) + 1
         idx_max[np.max(lane_pred, axis = 2) < args.threshold] = 0
 
-        if args.fit:
-            idx_max = fit_lanes(idx_max, lane_pred)
+        if args.fit or args.curve:
+            idx_max = fit_lanes(idx_max, lane_pred, curve = args.curve)
 
         im[idx_max == 1] = class_color[0]
         im[idx_max == 2] = class_color[1]

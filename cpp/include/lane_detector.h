@@ -15,7 +15,7 @@ enum class Provider { kTensorrt, kCuda, kCpu };
 struct DetectorConfig {
     std::string model_path;
     float threshold = 0.3f;  // Minimum lane probability
-    bool fit = false;        // Fit a straight line to each lane
+    bool fit = false;        // Fit a line to each lane, see FitParams
     Provider provider = Provider::kTensorrt;
 
     // TensorRT only

@@ -259,7 +259,13 @@ Line ToFrame(const Line& line, const cv::Size& frame_size)
         return cv::Point(cvRound((p.x + 0.5) * scale_x - 0.5), cvRound((p.y + 0.5) * scale_y - 0.5) + offset);
     };
 
-    return {convert(line.top), convert(line.bottom)};
+    Line output;
+
+    for (const cv::Point& p : line) {
+        output.push_back(convert(p));
+    }
+
+    return output;
 }
 
 cv::Mat DrawOverlay(const LaneResult& result)
