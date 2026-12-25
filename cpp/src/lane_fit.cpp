@@ -19,6 +19,11 @@ constexpr double kCurveMaxCostRatio = 0.8;
 constexpr double kCurveRidge = 1e-3;
 constexpr std::array<int, 4> kCurveHorizonOffsets = {3, 8, 15, 30};
 
+// The far end which turns back is removed if less than this ratio of it is close to lane pixels
+constexpr int kHookMinBack = 3;
+constexpr double kHookMinSupport = 0.4;
+constexpr int kHookRadius = 2;
+
 struct Sample {
     int x;
     int y;
@@ -206,6 +211,55 @@ double FitCost(const std::vector<Sample>& samples)
     return cost / sw;
 }
 
+// Some lanes really turn back in the image, so the hook is kept if the model supports it.
+// The turning point must be in the far half, otherwise it is the lane itself which is bent.
+void TrimHook(Line& line, const std::vector<Sample>& samples, const cv::Size& size)
+{
+    const auto by_x = [](const cv::Point& a, const cv::Point& b) { return a.x < b.x; };
+    const int last = static_cast<int>(line.size()) - 1;
+    int turn = 0;
+
+    for (const auto& it : {std::min_element(line.begin(), line.end(), by_x),
+                           std::max_element(line.begin(), line.end(), by_x)}) {
+        const int i = static_cast<int>(it - line.begin());
+
+        if (i <= last / 2 && std::abs(line[i].x - line[0].x) > std::abs(line[turn].x - line[0].x)) {
+            turn = i;
+        }
+    }
+
+    if (std::abs(line[turn].x - line[0].x) < kHookMinBack) {
+        return;
+    }
+
+    cv::Mat mask = cv::Mat::zeros(size, CV_8UC1);
+
+    for (const Sample& s : samples) {
+        mask.at<uchar>(s.y, s.x) = 1;
+    }
+
+    const cv::Rect image(cv::Point(0, 0), size);
+    int total = 0, support = 0;
+
+    for (int i = 0; i < turn; ++i) {
+        const auto range = std::minmax(line[i].x, line[i + 1].x);
+
+        for (int x = range.first; x <= range.second; ++x) {
+            const cv::Rect box(x - kHookRadius, line[i].y - kHookRadius, 2 * kHookRadius + 1, 2 * kHookRadius + 1);
+            const cv::Rect valid = box & image;
+            ++total;
+
+            if (!valid.empty() && cv::countNonZero(mask(valid)) > 0) {
+                ++support;
+            }
+        }
+    }
+
+    if (support < kHookMinSupport * total) {
+        line.erase(line.begin(), line.begin() + turn);
+    }
+}
+
 // Fit x = a * u + b + c / (y - h), straight near the vehicle and bent near the horizon h
 std::optional<Line> FitCurve(std::vector<Sample>& samples, double line_cost, const cv::Size& size, double min_length)
 {
@@ -294,6 +348,8 @@ std::optional<Line> FitCurve(std::vector<Sample>& samples, double line_cost, con
             line.emplace_back(static_cast<int>(std::nearbyint(x)), y);
         }
     }
+
+    TrimHook(line, samples, size);
 
     return line;
 }

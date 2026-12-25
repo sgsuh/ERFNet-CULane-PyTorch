@@ -64,6 +64,47 @@ int main()
         CHECK(p.y < 100 || std::abs(p.x - curve_x(p.y)) <= (p.y <= 220 ? 5 : 12));
     }
 
+    // The far end turns back only if the model supports it
+    const auto turn_back = [](const erfnet::Line& line) {
+        int x_min = line.front().x;
+
+        for (const cv::Point& p : line) {
+            x_min = std::min(x_min, p.x);
+        }
+
+        return line.front().x - x_min;
+    };
+    CHECK(turn_back(*curves[2]) > 20);
+
+    // Only the tip of the hook is left, so the curve still turns back but most of the hook is not supported
+    for (int y = 0; y < size.height; ++y) {
+        for (int x = 0; x < size.width; ++x) {
+            if (map.at<uchar>(y, x) == 3 && y < 112 && x < 520) {
+                map.at<uchar>(y, x) = 0;
+            }
+        }
+    }
+
+    const erfnet::Lines trimmed = erfnet::FitLanes(map, prob, params);
+    CHECK(trimmed[2] && trimmed[2]->size() > 100 && turn_back(*trimmed[2]) < 3);
+    CHECK(std::abs(trimmed[2]->at(60).x - curve_x(trimmed[2]->at(60).y)) <= 8);
+
+    // A bent lane which is vertical near the vehicle is not a hook, even if its middle part is not visible
+    const auto vertical_x = [](int y) { return 262.0 + 1000.0 / (y - 130); };
+    std::vector<cv::Point> far, near;
+
+    for (int y = 140; y < size.height; ++y) {
+        if (y <= 144 || y >= 240) {
+            (y <= 144 ? far : near).emplace_back(cvRound(vertical_x(y)), y);
+        }
+    }
+
+    map.setTo(0);
+    cv::polylines(map, far, false, cv::Scalar(2), 4);
+    cv::polylines(map, near, false, cv::Scalar(2), 4);
+    const erfnet::Lines vertical = erfnet::FitLanes(map, prob, params);
+    CHECK(vertical[1] && vertical[1]->size() > 100);
+
     // Lane map covers the lower half of the frame
     const erfnet::Line line = erfnet::ToFrame({{0, 0}, {959, 269}}, cv::Size(1920, 1080));
     CHECK(std::abs(line.front().x) <= 1 && std::abs(line.front().y - 540) <= 1);

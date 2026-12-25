@@ -10,6 +10,11 @@ CURVE_MAX_COST_RATIO = 0.8
 CURVE_RIDGE = 1e-3
 CURVE_HORIZON_OFFSETS = (3, 8, 15, 30)
 
+# The Far End Which Turns Back is Removed if Less than this Ratio of it is Close to Lane Pixels
+HOOK_MIN_BACK = 3
+HOOK_MIN_SUPPORT = 0.4
+HOOK_RADIUS = 2
+
 def remove_small_components(mask, min_area):
     num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity = 8)
 
@@ -23,6 +28,35 @@ def remove_small_components(mask, min_area):
 
 def fit_cost(dist, prob):
     return np.sum(np.minimum(dist, 12.0) ** 2 * prob) / np.sum(prob)
+
+def trim_hook(points, mask):
+    # Some Lanes Really Turn Back in the Image, so the Hook is Kept if the Model Supports it
+    # The Turning Point must be in the Far Half, otherwise it is the Lane itself which is Bent
+    xs = points[:, 0]
+    turn = 0
+
+    for i in (int(xs.argmin()), int(xs.argmax())):
+        if i <= (len(xs) - 1) // 2 and abs(xs[i] - xs[0]) > abs(xs[turn] - xs[0]):
+            turn = i
+
+    if abs(xs[turn] - xs[0]) < HOOK_MIN_BACK:
+        return points
+
+    height, width = mask.shape
+    r = HOOK_RADIUS
+    total, support = 0, 0
+
+    for i in range(turn):
+        x, y = points[i]
+        left, right = min(x, points[i + 1, 0]), max(x, points[i + 1, 0])
+
+        for px in range(left, right + 1):
+            total += 1
+
+            if -r <= px < width + r:
+                support += bool(mask[max(y - r, 0):y + r + 1, max(px - r, 0):px + r + 1].any())
+
+    return points if support >= HOOK_MIN_SUPPORT * total else points[turn:]
 
 def fit_curve(x, y, prob, line_cost, height, width, min_length):
     # Fit x = a * y + b + c / (y - h), Straight Near the Vehicle and Bent Near the Horizon h
@@ -101,7 +135,7 @@ def fit_line(mask, prob, min_length, curve = False):
         points = fit_curve(x, y, lane_prob, fit_cost(dist, lane_prob), height, mask.shape[1], min_length)
 
         if points is not None:
-            return points
+            return trim_hook(points, mask)
 
     y_top, y_bottom = y[keep].min(), y[keep].max()
 
