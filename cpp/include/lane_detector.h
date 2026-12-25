@@ -7,6 +7,7 @@
 #include <opencv2/core.hpp>
 
 #include "lane_fit.h"
+#include "marking.h"
 
 namespace erfnet {
 
@@ -16,6 +17,7 @@ struct DetectorConfig {
     std::string model_path;
     float threshold = 0.3f;  // Minimum lane probability
     bool fit = false;        // Fit a line to each lane, see FitParams
+    bool marking = false;    // Find stop lines and crosswalks
     Provider provider = Provider::kTensorrt;
 
     // TensorRT only
@@ -29,6 +31,11 @@ struct LaneResult {
     cv::Mat lane_map;  // CV_8UC1 (960 x 270), 0 is background and 1 ~ 4 are L2, L1, R1, R2
     cv::Mat seg_prob;  // CV_32FC4 (960 x 270), empty if the model is exported with --lane_only
     Lines lines;       // Only filled when fit is enabled, in the coordinates of lane_map
+
+    // Only filled when marking is enabled, in the coordinates of lane_map
+    cv::Mat marking_map;           // CV_8UC1 (960 x 270), values of Marking
+    std::vector<Line> stop_lines;  // Near edge
+    std::vector<Line> crosswalks;  // Polygon
 
     double preprocess_ms = 0.0;
     double inference_ms = 0.0;
@@ -51,6 +58,7 @@ private:
     Ort::Env env_;
     Ort::Session session_{nullptr};
     bool lane_only_ = false;
+    bool has_marking_ = false;
     std::vector<float> input_;
     std::vector<uint8_t> frame_input_;  // Input of the model exported with --lane_only
 };

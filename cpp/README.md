@@ -17,6 +17,8 @@ python export_onnx.py --batch_size 1 --lane_only \
 `--lane_only` removes the segmentation decoder and selects the lane of each pixel on the GPU, which is much faster.
 Without it, the segmentation probabilities are also available in `LaneResult`.
 
+To find stop lines and crosswalks, use `--marking` instead of `--lane_only`.
+
 ### 2. Build
 
 Unit tests are executed during the build.
@@ -47,14 +49,46 @@ Remove the cache directory when the versions in `Dockerfile` are changed.
 | `--output` | directory to save overlay images |
 | `--save_mask` | save lane maps (0: background, 1 ~ 4: L2, L1, R1, R2) instead of overlay images |
 | `--show` | show overlay images in a window (needs access to a display) |
+| `--marking` | find stop lines and crosswalks, the model must be exported with `--marking` or without `--lane_only` |
+| `--camera` | camera calibration file to calculate distances, see [camera_example.cfg](camera_example.cfg) |
+| `--result` | file to save lanes, stop lines and crosswalks, needs `--fit` or `--curve` |
 | `--provider` | `tensorrt` (default), `cuda` or `cpu` |
 | `--precision` | `fp16` (default) or `fp32`, TensorRT only |
 | `--cache` | directory to save TensorRT engines |
 
 Options with a value must be written as `--name=value`.
 
+### Stop lines, crosswalks and distances
+
+```Shell
+docker run --rm --gpus all -u $(id -u):$(id -g) \
+    -v $PWD/ckpts:/ckpts -v <data directory>:/data:ro -v <output directory>:/output \
+    erfnet-lane-cpp --model=/ckpts/220801_erfnet_marking_b1.onnx --cache=/ckpts/trt_cache \
+    --input=/data/<file> --curve --marking --camera=/data/<camera file> --output=/output --result=/output/result.jsonl
+```
+
+`--result` writes a JSON object per frame.
+
+```
+{"frame": 0,
+ "lanes": [{"id": 2, "points": [[x, y], ...], "ground": [[forward, left], ...]}, ...],
+ "stop_lines": [{"distance": 12.30, "points": [[x, y], [x, y]], "ground": [...]}, ...],
+ "crosswalks": [{"distance": 15.10, "points": [[x, y], ...], "ground": [...]}, ...]}
+```
+
+- `points` are pixels of the original frame. A stop line is its near edge and a crosswalk is a polygon.
+- `ground` and `distance` are only written with `--camera`. They are meters **from the camera**, not from the bumper.
+  Points above the horizon or farther than 100 m are `null`.
+- `distance` of a stop line is measured at the part closest to the driving direction. For a crosswalk it is the nearest
+  edge ahead of the vehicle, or the nearest edge if the crosswalk is not ahead.
+- Stop lines and crosswalks of other roads are also reported. Use the left coordinate of `ground` to select them.
+- The road is assumed to be flat, so distances are wrong on slopes. `camera_height` must be measured from the ground:
+  an error of 10% makes all distances wrong by 10%.
+- If `pitch` is unknown, set it to 0 and drive on a straight and flat road. The pitch estimated from the lanes is
+  printed at the end when there are enough frames.
+
 ### Library
 
 `erfnet::LaneDetector` in `include/lane_detector.h` takes a BGR frame and returns the lane map and, when `fit` is
 enabled, the line of each lane as points from top to bottom. `erfnet::ToFrame` converts a line to the coordinates of
-the original frame.
+the original frame. `erfnet::GroundProjector` in `include/camera.h` converts points of the frame to the ground.

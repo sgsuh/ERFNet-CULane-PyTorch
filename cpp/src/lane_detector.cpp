@@ -22,9 +22,10 @@ constexpr int kEstClasses = kNumLanes + 1;
 constexpr int kSegClasses = 4;
 
 const std::array<const char*, 1> kInputNames = {"erfnet_input"};
-const std::array<const char*, 2> kOutputNames = {"estimation", "segmentation"};
+const std::vector<const char*> kOutputNames = {"estimation", "segmentation"};
 const std::array<const char*, 1> kLaneOnlyInputNames = {"frame"};
-const std::array<const char*, 2> kLaneOnlyOutputNames = {"lane_prob", "lane_index"};
+const std::vector<const char*> kLaneOnlyOutputNames = {"lane_prob", "lane_index"};
+const std::vector<const char*> kMarkingOutputNames = {"lane_prob", "lane_index", "marking"};
 const std::array<int64_t, 4> kInputShape = {1, kInputHeight, kWidth, 3};
 
 using Clock = std::chrono::steady_clock;
@@ -50,7 +51,7 @@ void CheckShape(const std::vector<int64_t>& actual, const std::vector<int64_t>& 
 template <typename T>
 std::vector<Ort::Value> Infer(Ort::Session& session, std::vector<T>& input,
                               const std::array<const char*, 1>& input_names,
-                              const std::array<const char*, 2>& output_names)
+                              const std::vector<const char*>& output_names)
 {
     const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     const Ort::Value tensor =
@@ -132,6 +133,11 @@ LaneDetector::LaneDetector(const DetectorConfig& config) : config_(config), env_
     lane_only_ = std::string(session_.GetInputNameAllocated(0, allocator).get()) == kLaneOnlyInputNames[0];
     CheckShape(session_.GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape(),
                {kInputShape.begin(), kInputShape.end()}, "input");
+    has_marking_ = !lane_only_ || session_.GetOutputCount() == kMarkingOutputNames.size();
+
+    if (config_.marking && !has_marking_) {
+        throw std::runtime_error("the model has no marking output, export it with --marking");
+    }
 
     // Padded rows stay zero
     if (lane_only_) {
@@ -173,6 +179,11 @@ LaneResult LaneDetector::Detect(const cv::Mat& frame)
         result.lane_map = DrawLines(result.lines, result.lane_map.size(), config_.fit_params.thickness);
     }
 
+    if (config_.marking) {
+        result.stop_lines = FindStopLines(result.marking_map);
+        result.crosswalks = FindCrosswalks(result.marking_map);
+    }
+
     result.postprocess_ms += ElapsedMs(fit_start);
 
     return result;
@@ -195,6 +206,16 @@ void LaneDetector::RunFull(LaneResult& result, cv::Mat& lane_prob)
 
     result.seg_prob.create(kHeight, kWidth, CV_32FC(kSegClasses));
     std::copy_n(outputs[1].GetTensorData<float>(), kHeight * kWidth * kSegClasses, result.seg_prob.ptr<float>());
+
+    if (config_.marking) {
+        const float* seg = outputs[1].GetTensorData<float>();
+        result.marking_map.create(kHeight, kWidth, CV_8UC1);
+        uchar* marking = result.marking_map.ptr<uchar>();
+
+        for (int i = 0; i < kHeight * kWidth; ++i, seg += kSegClasses) {
+            marking[i] = static_cast<uchar>(std::max_element(seg, seg + kSegClasses) - seg);
+        }
+    }
 
     // Compare only lane probabilities (background is excluded)
     const float* est = outputs[0].GetTensorData<float>();
@@ -225,14 +246,20 @@ void LaneDetector::RunLaneOnly(LaneResult& result, cv::Mat& lane_prob)
     result.input.copyTo(cv::Mat(kHeight, kWidth, CV_8UC3, frame_input_.data()));
     result.preprocess_ms += ElapsedMs(start);
 
+    const std::vector<const char*>& output_names = has_marking_ ? kMarkingOutputNames : kLaneOnlyOutputNames;
     start = Clock::now();
-    const std::vector<Ort::Value> outputs = Infer(session_, frame_input_, kLaneOnlyInputNames, kLaneOnlyOutputNames);
+    const std::vector<Ort::Value> outputs = Infer(session_, frame_input_, kLaneOnlyInputNames, output_names);
     result.inference_ms = ElapsedMs(start);
 
     start = Clock::now();
 
     for (size_t i = 0; i < outputs.size(); ++i) {
-        CheckShape(outputs[i].GetTensorTypeAndShapeInfo().GetShape(), {1, kHeight, kWidth}, kLaneOnlyOutputNames[i]);
+        CheckShape(outputs[i].GetTensorTypeAndShapeInfo().GetShape(), {1, kHeight, kWidth}, output_names[i]);
+    }
+
+    if (config_.marking) {
+        result.marking_map.create(kHeight, kWidth, CV_8UC1);
+        std::copy_n(outputs[2].GetTensorData<uint8_t>(), kHeight * kWidth, result.marking_map.ptr<uchar>());
     }
 
     const float* src_prob = outputs[0].GetTensorData<float>();
@@ -284,6 +311,14 @@ cv::Mat DrawOverlay(const LaneResult& result)
                 out_row[x] = colors[map_row[x]];
             }
         }
+    }
+
+    for (const Line& crosswalk : result.crosswalks) {
+        cv::polylines(output, crosswalk, true, cv::Scalar(255, 0, 255), 2);
+    }
+
+    for (const Line& stop_line : result.stop_lines) {
+        cv::polylines(output, stop_line, false, cv::Scalar(0, 255, 0), 3);
     }
 
     return output;

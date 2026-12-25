@@ -16,15 +16,22 @@ from utils.checkpoint import load_encoder, load_state_dict
 class LaneOnly(torch.nn.Module):
     # Lane Estimation Only, for Fast Inference in cpp/
     # The Input is uint8 and the Best Lane of Each Pixel is Selected in the Model to Reduce Data Transfer
-    def __init__(self, model):
+    def __init__(self, model, marking = False):
         super().__init__()
 
         self.model = model
+        self.marking = marking
 
     def forward(self, frame):
         input = (frame.float() - self.model.input_mean) / self.model.input_std
-        output = self.model.est_decoder(self.model.encoder(input.permute(0, 3, 1, 2)))
+        feature = self.model.encoder(input.permute(0, 3, 1, 2))
+        output = self.model.est_decoder(feature)
         lane_prob, lane_index = torch.softmax(output, dim = 1)[:, 1:, :-2, :].max(dim = 1)
+
+        if self.marking:
+            marking = self.model.seg_decoder(feature)[:, :, :-2, :].argmax(dim = 1)
+
+            return lane_prob, lane_index.to(torch.uint8), marking.to(torch.uint8)
 
         return lane_prob, lane_index.to(torch.uint8)
 
@@ -46,6 +53,9 @@ def make_parser():
     parser.add_argument("--lane_only",
                         action="store_true",
                         help="export a faster model for cpp/ without the segmentation decoder")
+    parser.add_argument("--marking",
+                        action="store_true",
+                        help="same as --lane_only, but with stop lines and crosswalks")
     
     return parser.parse_args()
 
@@ -72,11 +82,11 @@ if __name__ == "__main__":
     input_names = ['erfnet_input']
     output_names = ['estimation', 'segmentation']
 
-    if args.lane_only:
-        model = LaneOnly(model).eval()
+    if args.lane_only or args.marking:
+        model = LaneOnly(model, args.marking).eval()
         dummy_input = torch.zeros(args.batch_size, 272, 960, 3, dtype = torch.uint8).cuda()
         input_names = ['frame']
-        output_names = ['lane_prob', 'lane_index']
+        output_names = ['lane_prob', 'lane_index'] + (['marking'] if args.marking else [])
 
     onnx_path = args.onnx_path
 
