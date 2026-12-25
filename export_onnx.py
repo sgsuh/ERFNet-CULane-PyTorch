@@ -13,6 +13,21 @@ import argparse
 from models.erfnet import LaneNet
 from utils.checkpoint import load_encoder, load_state_dict
 
+class LaneOnly(torch.nn.Module):
+    # Lane Estimation Only, for Fast Inference in cpp/
+    # The Input is uint8 and the Best Lane of Each Pixel is Selected in the Model to Reduce Data Transfer
+    def __init__(self, model):
+        super().__init__()
+
+        self.model = model
+
+    def forward(self, frame):
+        input = (frame.float() - self.model.input_mean) / self.model.input_std
+        output = self.model.est_decoder(self.model.encoder(input.permute(0, 3, 1, 2)))
+        lane_prob, lane_index = torch.softmax(output, dim = 1)[:, 1:, :-2, :].max(dim = 1)
+
+        return lane_prob, lane_index.to(torch.uint8)
+
 def make_parser():
     parser = argparse.ArgumentParser()
 
@@ -28,6 +43,9 @@ def make_parser():
                         default=2,
                         type=int,
                         help="fixed batch size of the exported model (cpp/ needs 1)")
+    parser.add_argument("--lane_only",
+                        action="store_true",
+                        help="export a faster model for cpp/ without the segmentation decoder")
     
     return parser.parse_args()
 
@@ -51,10 +69,18 @@ if __name__ == "__main__":
     model.eval()
 
     dummy_input = torch.randn(args.batch_size, 272, 960, 3).cuda()
+    input_names = ['erfnet_input']
+    output_names = ['estimation', 'segmentation']
+
+    if args.lane_only:
+        model = LaneOnly(model).eval()
+        dummy_input = torch.zeros(args.batch_size, 272, 960, 3, dtype = torch.uint8).cuda()
+        input_names = ['frame']
+        output_names = ['lane_prob', 'lane_index']
 
     onnx_path = args.onnx_path
 
-    torch.onnx.export(model, dummy_input, onnx_path, export_params = True, opset_version = 9, input_names = ['erfnet_input'], output_names = ['estimation', 'segmentation'], verbose = True)
+    torch.onnx.export(model, dummy_input, onnx_path, export_params = True, opset_version = 9, input_names = input_names, output_names = output_names, verbose = True)
 
     onnx_model = onnx.load(onnx_path)
     onnx.checker.check_model(onnx_model)

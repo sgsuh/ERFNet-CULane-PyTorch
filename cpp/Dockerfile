@@ -1,7 +1,10 @@
 FROM nvidia/cuda:13.0.1-cudnn-runtime-ubuntu24.04
 
+ARG TRT_VERSION=10.14.1.48-1+cuda13.0
+
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates curl cmake g++ make libopencv-dev && \
+    apt-get install -y --no-install-recommends ca-certificates curl cmake g++ make libopencv-dev \
+        libnvinfer10=${TRT_VERSION} libnvonnxparsers10=${TRT_VERSION} && \
     rm -rf /var/lib/apt/lists/*
 
 ARG ORT_VERSION=1.32.0

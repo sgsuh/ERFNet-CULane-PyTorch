@@ -19,12 +19,14 @@ namespace {
 
 const char* kKeys =
     "{help h      |      | show this message }"
-    "{model       |      | onnx file exported with --batch_size 1 }"
+    "{model       |      | onnx file exported with --batch_size 1, --lane_only is faster }"
     "{input       |      | .bin (raw 1920x1080 BGR frames), .txt (image list) or an image }"
     "{root        |      | directory prepended to the paths of an image list }"
     "{threshold   | 0.3  | minimum lane probability }"
     "{fit         |      | fit a straight line to each lane (not suitable for curves) }"
-    "{cpu         |      | run on cpu instead of cuda }"
+    "{provider    | tensorrt | tensorrt, cuda or cpu }"
+    "{precision   | fp16 | fp16 or fp32, tensorrt only }"
+    "{cache       |      | directory to save tensorrt engines, which take long to build }"
     "{output      |      | directory to save overlay images }"
     "{save_mask   |      | save lane maps (0 ~ 4) instead of overlay images }"
     "{show        |      | show overlay images in a window }";
@@ -116,6 +118,23 @@ std::unique_ptr<FrameSource> OpenSource(const std::string& input, const std::str
     return std::make_unique<ImageSource>(std::move(paths));
 }
 
+erfnet::Provider ParseProvider(const std::string& name)
+{
+    if (name == "tensorrt") {
+        return erfnet::Provider::kTensorrt;
+    }
+
+    if (name == "cuda") {
+        return erfnet::Provider::kCuda;
+    }
+
+    if (name == "cpu") {
+        return erfnet::Provider::kCpu;
+    }
+
+    throw std::invalid_argument("unknown provider " + name);
+}
+
 int Run(int argc, char** argv)
 {
     cv::CommandLineParser parser(argc, argv, kKeys);
@@ -129,7 +148,16 @@ int Run(int argc, char** argv)
     config.model_path = parser.get<std::string>("model");
     config.threshold = parser.get<float>("threshold");
     config.fit = parser.has("fit");
-    config.use_cuda = !parser.has("cpu");
+    config.provider = ParseProvider(parser.get<std::string>("provider"));
+    config.cache_dir = parser.get<std::string>("cache");
+
+    const std::string precision = parser.get<std::string>("precision");
+
+    if (precision != "fp16" && precision != "fp32") {
+        throw std::invalid_argument("unknown precision " + precision);
+    }
+
+    config.fp16 = precision == "fp16";
 
     const std::string input = parser.get<std::string>("input");
     const std::string root = parser.get<std::string>("root");

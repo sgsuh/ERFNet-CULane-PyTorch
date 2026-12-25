@@ -10,18 +10,24 @@
 
 namespace erfnet {
 
+enum class Provider { kTensorrt, kCuda, kCpu };
+
 struct DetectorConfig {
     std::string model_path;
     float threshold = 0.3f;  // Minimum lane probability
     bool fit = false;        // Fit a straight line to each lane
-    bool use_cuda = true;
+    Provider provider = Provider::kTensorrt;
+
+    // TensorRT only
+    bool fp16 = true;
+    std::string cache_dir;  // Engines are saved here, otherwise they are built at every start
     FitParams fit_params;
 };
 
 struct LaneResult {
     cv::Mat input;     // CV_8UC3 (960 x 270), lower half of the frame
     cv::Mat lane_map;  // CV_8UC1 (960 x 270), 0 is background and 1 ~ 4 are L2, L1, R1, R2
-    cv::Mat seg_prob;  // CV_32FC4 (960 x 270), softmax output of the segmentation decoder
+    cv::Mat seg_prob;  // CV_32FC4 (960 x 270), empty if the model is exported with --lane_only
     Lines lines;       // Only filled when fit is enabled, in the coordinates of lane_map
 
     double preprocess_ms = 0.0;
@@ -37,10 +43,16 @@ public:
     LaneResult Detect(const cv::Mat& frame);
 
 private:
+    // lane_map and lane_prob are filled
+    void RunFull(LaneResult& result, cv::Mat& lane_prob);
+    void RunLaneOnly(LaneResult& result, cv::Mat& lane_prob);
+
     DetectorConfig config_;
     Ort::Env env_;
     Ort::Session session_{nullptr};
+    bool lane_only_ = false;
     std::vector<float> input_;
+    std::vector<uint8_t> frame_input_;  // Input of the model exported with --lane_only
 };
 
 // Convert a line of lane_map to the coordinates of the original frame

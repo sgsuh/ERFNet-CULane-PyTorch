@@ -85,20 +85,55 @@ void SolveLine(const std::vector<Sample>& samples, double& a, double& b)
     b = mean_x - a * mean_u;
 }
 
-std::vector<Sample> CollectSamples(const cv::Mat& mask, const cv::Mat& prob, int min_area)
+// Bounding box of each lane, so that only a small part of the image is processed
+std::array<cv::Rect, kNumLanes> GetBoundingBoxes(const cv::Mat& lane_map)
+{
+    std::array<int, kNumLanes + 1> left, right, top, bottom;
+    left.fill(lane_map.cols);
+    right.fill(-1);
+    top.fill(lane_map.rows);
+    bottom.fill(-1);
+
+    for (int y = 0; y < lane_map.rows; ++y) {
+        const uchar* row = lane_map.ptr<uchar>(y);
+
+        for (int x = 0; x < lane_map.cols; ++x) {
+            const int lane = row[x];
+
+            if (lane != 0 && lane <= kNumLanes) {
+                left[lane] = std::min(left[lane], x);
+                right[lane] = std::max(right[lane], x);
+                top[lane] = std::min(top[lane], y);
+                bottom[lane] = y;
+            }
+        }
+    }
+
+    std::array<cv::Rect, kNumLanes> boxes;
+
+    for (int i = 0; i < kNumLanes; ++i) {
+        if (right[i + 1] >= 0) {
+            boxes[i] = cv::Rect(cv::Point(left[i + 1], top[i + 1]), cv::Point(right[i + 1] + 1, bottom[i + 1] + 1));
+        }
+    }
+
+    return boxes;
+}
+
+std::vector<Sample> CollectSamples(const cv::Mat& lane_map, const cv::Mat& prob, int lane, const cv::Rect& box, int min_area)
 {
     cv::Mat labels, stats, centroids;
-    cv::connectedComponentsWithStats(mask, labels, stats, centroids, 8, CV_32S);
+    cv::connectedComponentsWithStats(lane_map(box) == lane, labels, stats, centroids, 8, CV_32S);
 
-    const double half = mask.rows / 2.0;
+    const double half = lane_map.rows / 2.0;
     std::vector<Sample> samples;
 
-    for (int y = 0; y < mask.rows; ++y) {
-        const int* label_row = labels.ptr<int>(y);
+    for (int y = box.y; y < box.y + box.height; ++y) {
+        const int* label_row = labels.ptr<int>(y - box.y);
         const float* prob_row = prob.ptr<float>(y);
 
-        for (int x = 0; x < mask.cols; ++x) {
-            const int label = label_row[x];
+        for (int x = box.x; x < box.x + box.width; ++x) {
+            const int label = label_row[x - box.x];
 
             if (label != 0 && stats.at<int>(label, cv::CC_STAT_AREA) >= min_area) {
                 samples.push_back({x, y, (y - half) / half, prob_row[x]});
@@ -167,10 +202,15 @@ Lines FitLanes(const cv::Mat& lane_map, const cv::Mat& lane_prob, const FitParam
     CV_Assert(lane_map.type() == CV_8UC1 && lane_prob.type() == CV_32FC1);
     CV_Assert(lane_map.size() == lane_prob.size());
 
+    const std::array<cv::Rect, kNumLanes> boxes = GetBoundingBoxes(lane_map);
     Lines lines;
 
     for (int i = 0; i < kNumLanes; ++i) {
-        std::vector<Sample> samples = CollectSamples(lane_map == i + 1, lane_prob, params.min_area);
+        if (boxes[i].empty()) {
+            continue;
+        }
+
+        std::vector<Sample> samples = CollectSamples(lane_map, lane_prob, i + 1, boxes[i], params.min_area);
         lines[i] = FitLine(samples, lane_map.rows, params.min_length);
     }
 
