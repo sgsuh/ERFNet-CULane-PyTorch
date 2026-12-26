@@ -56,6 +56,7 @@ Remove the cache directory when the versions in `Dockerfile` are changed.
 | `--stop_threshold` | minimum probability of stop lines (default 0.35), see below |
 | `--ego` | keep only stop lines and crosswalks on the path of the vehicle, needs `--marking` |
 | `--camera` | camera calibration file to calculate distances, see [camera_example.cfg](camera_example.cfg) |
+| `--auto_pitch` | replace `pitch` of the camera file with the one estimated from lanes, see below |
 | `--result` | file to save lanes, stop lines and crosswalks, needs `--fit` or `--curve` |
 | `--provider` | `tensorrt` (default), `cuda` or `cpu` |
 | `--precision` | `fp16` (default) or `fp32`, TensorRT only |
@@ -77,12 +78,13 @@ docker run --rm --gpus all -u $(id -u):$(id -g) \
 ```
 {"frame": 0,
  "lanes": [{"id": 2, "points": [[x, y], ...], "ground": [[forward, left], ...]}, ...],
+ "pitch": 0.35,
  "stop_lines": [{"distance": 12.30, "points": [[x, y], [x, y]], "ground": [...]}, ...],
  "crosswalks": [{"distance": 15.10, "points": [[x, y], ...], "ground": [...]}, ...]}
 ```
 
 - `points` are pixels of the original frame. A stop line is its near edge and a crosswalk is a polygon.
-- `ground` and `distance` are only written with `--camera`. They are meters **from the camera**, not from the bumper.
+- `ground`, `distance` and `pitch` (used for the distances of the frame) are only written with `--camera`. They are meters **from the camera**, not from the bumper.
   Points above the horizon or farther than 100 m are `null`.
 - `distance` of a stop line is measured at the part closest to the driving direction. For a crosswalk it is the nearest
   edge ahead of the vehicle, or the nearest edge if the crosswalk is not ahead.
@@ -102,8 +104,15 @@ docker run --rm --gpus all -u $(id -u):$(id -g) \
   intersections. It can be wrong far ahead on curves, when turning, or when a vehicle ahead hides the marking.
 - The road is assumed to be flat, so distances are wrong on slopes. `camera_height` must be measured from the ground:
   an error of 10% makes all distances wrong by 10%.
-- If `pitch` is unknown, set it to 0 and drive on a straight and flat road. The pitch estimated from the lanes is
-  printed at the end when there are enough frames.
+- If `pitch` is unknown, set it to 0 and add `--auto_pitch`. The pitch is estimated from the crossing points of straight
+  lanes, and the median of all frames replaces `pitch` after 300 frames with straight lanes. Until then distances are
+  calculated with the camera file. The estimated pitch is also printed at the end without `--auto_pitch`: write it to the
+  camera file to have correct distances from the first frame.
+  - Drive several minutes on different roads. On 60 validation segments of OpenLane joined in random order, the error
+    was 0.08 degrees (median) and 0.34 degrees (worst) after 300 frames, 0.05 and 0.17 degrees after 2000 frames. An
+    error of 1 degree makes a distance of 25 m wrong by 8 m if the camera is 2.4 m high, and more if it is lower.
+  - The camera must face forward within 3 degrees. It is the pitch of the camera on the vehicle: slopes and braking are
+    not followed, and a long slope or a long stop shifts the median.
 
 ### Library
 

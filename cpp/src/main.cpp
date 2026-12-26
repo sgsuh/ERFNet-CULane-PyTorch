@@ -35,6 +35,7 @@ const char* kKeys =
     "{stop_threshold | 0.35 | minimum probability of stop lines, a lower value finds more but also more wrong ones }"
     "{ego         |      | keep only stop lines and crosswalks on the path of the vehicle, needs --marking }"
     "{camera      |      | camera calibration file to calculate distances, see camera_example.cfg }"
+    "{auto_pitch  |      | replace pitch of the camera file with the one estimated from lanes, needs --camera }"
     "{result      |      | file to save lanes, stop lines and crosswalks as a json per line }"
     "{provider    | tensorrt | tensorrt, cuda or cpu }"
     "{precision   | fp16 | fp16 or fp32, tensorrt only }"
@@ -270,6 +271,10 @@ public:
 
         file_ << "]";
 
+        if (projector_) {
+            file_ << ", \"pitch\": " << projector_->params().pitch;
+        }
+
         // Not written if they are not searched
         if (marking_) {
             WriteMarkings(result, size);
@@ -411,6 +416,7 @@ int Run(int argc, char** argv)
     const std::string root = parser.get<std::string>("root");
     const std::string output = parser.get<std::string>("output");
     const std::string camera = parser.get<std::string>("camera");
+    const bool auto_pitch = parser.has("auto_pitch");
     const std::string result_path = parser.get<std::string>("result");
     const bool save_mask = parser.has("save_mask");
     const bool show = parser.has("show");
@@ -434,6 +440,10 @@ int Run(int argc, char** argv)
         config.center = static_cast<float>(projector->params().cx / projector->params().image_size.width);
     }
 
+    if (auto_pitch && (!projector || !config.fit)) {
+        throw std::invalid_argument("--auto_pitch needs --camera and --fit or --curve");
+    }
+
     if (!result_path.empty()) {
         if (!config.fit) {
             throw std::invalid_argument("--result needs --fit or --curve");
@@ -448,7 +458,8 @@ int Run(int argc, char** argv)
     cv::Mat frame;
     int count = 0;
     double preprocess_ms = 0.0, inference_ms = 0.0, postprocess_ms = 0.0;
-    std::vector<double> pitches;
+    erfnet::PitchEstimator pitch_estimator;
+    const double file_pitch = projector ? projector->params().pitch : 0.0;
 
     while (source->Read(frame)) {
         if (projector && frame.size() != projector->params().image_size) {
@@ -457,17 +468,26 @@ int Run(int argc, char** argv)
 
         const erfnet::LaneResult result = detector.Detect(frame);
 
-        if (writer) {
-            writer->Write(count, result, frame.size());
+        if (projector) {
+            erfnet::Lines lines;
+
+            for (int i = 0; i < erfnet::kNumLanes; ++i) {
+                if (result.lines[i]) {
+                    lines[i] = erfnet::ToFrame(*result.lines[i], frame.size());
+                }
+            }
+
+            if (const std::optional<double> pitch = projector->EstimatePitch(lines)) {
+                pitch_estimator.Add(*pitch);
+            }
+
+            if (const std::optional<double> pitch = pitch_estimator.Get(); auto_pitch && pitch) {
+                projector->SetPitch(*pitch);
+            }
         }
 
-        if (projector && result.lines[1] && result.lines[2]) {
-            const std::optional<double> pitch = projector->EstimatePitch(
-                erfnet::ToFrame(*result.lines[1], frame.size()), erfnet::ToFrame(*result.lines[2], frame.size()));
-
-            if (pitch) {
-                pitches.push_back(*pitch);
-            }
+        if (writer) {
+            writer->Write(count, result, frame.size());
         }
 
         preprocess_ms += result.preprocess_ms;
@@ -502,12 +522,13 @@ int Run(int argc, char** argv)
     std::printf("frames: %d, preprocess: %.2f ms, inference: %.2f ms, postprocess: %.2f ms\n", count,
                 preprocess_ms / count, inference_ms / count, postprocess_ms / count);
 
-    constexpr size_t kMinPitchFrames = 30;
-
-    if (pitches.size() >= kMinPitchFrames) {
-        std::nth_element(pitches.begin(), pitches.begin() + pitches.size() / 2, pitches.end());
-        std::printf("pitch: %.2f deg in the camera file, %.2f deg estimated from lanes of %zu frames\n",
-                    projector->params().pitch, pitches[pitches.size() / 2], pitches.size());
+    if (const std::optional<double> pitch = pitch_estimator.Get()) {
+        std::printf("pitch: %.2f deg in the camera file, %.2f deg estimated from lanes of %d frames\n",
+                    file_pitch, *pitch, pitch_estimator.count());
+    }
+    else if (projector && config.fit) {
+        std::printf("pitch: %.2f deg in the camera file, not estimated (%d of %d frames with straight lanes)\n",
+                    file_pitch, pitch_estimator.count(), erfnet::PitchEstimator::kMinCount);
     }
 
     return 0;

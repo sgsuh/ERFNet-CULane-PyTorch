@@ -1,5 +1,6 @@
 #include "camera.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -7,11 +8,15 @@
 #include <vector>
 
 #include <opencv2/calib3d.hpp>
+#include <opencv2/imgproc.hpp>
 
 namespace erfnet {
 namespace {
 
 constexpr double kMaxEstimatedPitch = 10.0;
+constexpr double kMaxEstimatedYaw = 3.0;
+constexpr double kPitchStep = 0.01;
+constexpr double kMinLaneHeight = 0.06;  // Relative to the height of the image
 
 std::string Trim(const std::string& text)
 {
@@ -96,9 +101,7 @@ GroundProjector::GroundProjector(const CameraParams& params) : params_(params)
         throw std::invalid_argument("focal length, camera height and image size must be positive");
     }
 
-    if (std::abs(params_.pitch) >= 45.0) {
-        throw std::invalid_argument("pitch must be between -45 and 45 degrees");
-    }
+    SetPitch(params_.pitch);
 }
 
 std::optional<cv::Point2d> GroundProjector::Normalize(const cv::Point2d& image_point) const
@@ -150,42 +153,102 @@ std::optional<cv::Point2d> GroundProjector::ToGround(const cv::Point2d& image_po
     return cv::Point2d(scale * forward, -scale * p->x);
 }
 
-std::optional<double> GroundProjector::EstimatePitch(const Line& left, const Line& right) const
+std::optional<double> GroundProjector::EstimatePitch(const Lines& lines) const
 {
-    double a[2], b[2];
-    const Line* lines[2] = {&left, &right};
+    // x = a * y + b on the plane at distance 1
+    struct Lane {
+        double a, b;
+    };
 
-    for (int i = 0; i < 2; ++i) {
+    std::vector<Lane> lanes;
+
+    for (const std::optional<Line>& line : lines) {
         // Curved lanes do not cross at the horizon
-        if (lines[i]->size() != 2) {
-            return std::nullopt;
+        if (!line || line->size() != 2) {
+            continue;
         }
 
-        const std::optional<cv::Point2d> top = Normalize(lines[i]->front());
-        const std::optional<cv::Point2d> bottom = Normalize(lines[i]->back());
+        // Lines can reach out of the image, where the distortion model may not be valid
+        cv::Point top = line->front(), bottom = line->back();
 
-        if (!top || !bottom || bottom->y - top->y < 1e-3) {
-            return std::nullopt;
+        if (!cv::clipLine(params_.image_size, top, bottom) ||
+            bottom.y - top.y < kMinLaneHeight * params_.image_size.height) {
+            continue;
         }
 
-        a[i] = (bottom->x - top->x) / (bottom->y - top->y);
-        b[i] = bottom->x - a[i] * bottom->y;
+        const std::optional<cv::Point2d> p = Normalize(top);
+        const std::optional<cv::Point2d> q = Normalize(bottom);
+
+        if (p && q && q->y - p->y > 1e-3) {
+            const double a = (q->x - p->x) / (q->y - p->y);
+            lanes.push_back({a, q->x - a * q->y});
+        }
     }
 
-    if (a[1] - a[0] < 0.3) {
+    std::vector<double> pitches;
+
+    for (size_t i = 0; i < lanes.size(); ++i) {
+        for (size_t j = i + 1; j < lanes.size(); ++j) {
+            const double d = lanes[j].a - lanes[i].a;
+
+            if (d < 0.3) {
+                continue;
+            }
+
+            const double y = -(lanes[j].b - lanes[i].b) / d;
+            const double pitch = -std::atan(y) * 180.0 / CV_PI;
+            const double yaw = std::atan(lanes[i].a * y + lanes[i].b) * 180.0 / CV_PI;
+
+            // Lanes are wrong or not parallel, or the vehicle is turning
+            if (std::abs(pitch) < kMaxEstimatedPitch && std::abs(yaw) < kMaxEstimatedYaw) {
+                pitches.push_back(pitch);
+            }
+        }
+    }
+
+    if (pitches.empty()) {
         return std::nullopt;
     }
 
-    const double horizon = -(b[1] - b[0]) / (a[1] - a[0]);
+    std::sort(pitches.begin(), pitches.end());
+    const size_t half = pitches.size() / 2;
 
-    const double pitch = -std::atan(horizon) * 180.0 / CV_PI;
+    return pitches.size() % 2 ? pitches[half] : (pitches[half - 1] + pitches[half]) / 2.0;
+}
 
-    // Lanes are wrong or not parallel
-    if (std::abs(pitch) > kMaxEstimatedPitch) {
+void GroundProjector::SetPitch(double pitch)
+{
+    if (!(std::abs(pitch) < 45.0)) {
+        throw std::invalid_argument("pitch must be between -45 and 45 degrees");
+    }
+
+    params_.pitch = pitch;
+}
+
+PitchEstimator::PitchEstimator() : histogram_(cvRound(2.0 * kMaxEstimatedPitch / kPitchStep) + 1, 0) {}
+
+void PitchEstimator::Add(double pitch)
+{
+    if (std::abs(pitch) <= kMaxEstimatedPitch) {
+        ++histogram_[cvRound((pitch + kMaxEstimatedPitch) / kPitchStep)];
+        ++count_;
+    }
+}
+
+std::optional<double> PitchEstimator::Get() const
+{
+    if (count_ < kMinCount) {
         return std::nullopt;
     }
 
-    return pitch;
+    int sum = 0;
+    size_t i = 0;
+
+    while ((sum += histogram_[i]) * 2 < count_) {
+        ++i;
+    }
+
+    return i * kPitchStep - kMaxEstimatedPitch;
 }
 
 }  // namespace erfnet

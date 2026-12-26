@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <opencv2/core.hpp>
 
@@ -32,8 +33,12 @@ public:
     // x: forward, y: left from the camera (m). Empty if the point is not on the ground within max_distance.
     std::optional<cv::Point2d> ToGround(const cv::Point2d& image_point) const;
 
-    // Pitch (degree) from the crossing point of two parallel straight lanes in image coordinates
-    std::optional<double> EstimatePitch(const Line& left, const Line& right) const;
+    // Pitch (degree) from the crossing points of straight lanes in image coordinates. Lanes are assumed to be parallel
+    // to the driving direction. Empty if there are no such lanes. A single value can be wrong by more than a degree and
+    // follows the slope of the road, so use PitchEstimator over many frames.
+    std::optional<double> EstimatePitch(const Lines& lines) const;
+
+    void SetPitch(double pitch);
 
     const CameraParams& params() const { return params_; }
 
@@ -44,6 +49,25 @@ private:
     std::optional<cv::Point2d> Normalize(const cv::Point2d& image_point) const;
 
     CameraParams params_;
+};
+
+// Pitch of the camera on the vehicle, the median over all frames on straight lanes
+class PitchEstimator {
+public:
+    PitchEstimator();
+
+    void Add(double pitch);
+
+    // Empty until there are kMinCount values
+    std::optional<double> Get() const;
+
+    int count() const { return count_; }
+
+    static constexpr int kMinCount = 300;
+
+private:
+    std::vector<int> histogram_;
+    int count_ = 0;
 };
 
 }  // namespace erfnet

@@ -60,7 +60,7 @@ int main(int argc, char** argv)
     // Ground points are projected to the image by OpenCV and converted back
     erfnet::CameraParams params = erfnet::LoadCamera(argv[1]);
     params.pitch = 2.0;
-    const erfnet::GroundProjector projector(params);
+    erfnet::GroundProjector projector(params);
     const cv::Matx33d camera(params.fx, 0, params.cx, 0, params.fy, params.cy, 0, 0, 1);
     const cv::Vec<double, 5> distortion(params.k1, params.k2, params.p1, params.p2, params.k3);
     const cv::Vec3d rotation(params.pitch * CV_PI / 180.0, 0, 0);
@@ -84,8 +84,35 @@ int main(int argc, char** argv)
     // Pitch from the lanes on both sides
     const erfnet::Line left = {to_image(40, 1.75), to_image(8, 1.75)};
     const erfnet::Line right = {to_image(40, -1.75), to_image(8, -1.75)};
-    const std::optional<double> pitch = projector.EstimatePitch(left, right);
+    const std::optional<double> pitch = projector.EstimatePitch({std::nullopt, left, right, std::nullopt});
     CHECK(pitch && std::abs(*pitch - params.pitch) < 0.1);
+
+    // The lane on the far right also reaches out of the image
+    const cv::Point2d far = to_image(40, -5.25), near = to_image(14, -5.25);
+    const erfnet::Line outside = {far, far + (near - far) * 2.0};
+    CHECK(outside[1].x > params.image_size.width);
+    const std::optional<double> clipped = projector.EstimatePitch({std::nullopt, left, std::nullopt, outside});
+    CHECK(clipped && std::abs(*clipped - params.pitch) < 0.2);
+
+    // One lane, a curve, and lanes which are not in the driving direction
+    CHECK(!projector.EstimatePitch({std::nullopt, left, std::nullopt, std::nullopt}));
+    CHECK(!projector.EstimatePitch({std::nullopt, left, erfnet::Line{right[0], right[0], right[1]}, std::nullopt}));
+    const erfnet::Line turn_left = {to_image(40, 5.75), to_image(8, 2.55)};
+    const erfnet::Line turn_right = {to_image(40, 2.25), to_image(8, -0.95)};
+    CHECK(!projector.EstimatePitch({std::nullopt, turn_left, turn_right, std::nullopt}));
+
+    // The median is not changed by a few wrong values
+    erfnet::PitchEstimator estimator;
+
+    for (int i = 0; i < erfnet::PitchEstimator::kMinCount - 1; ++i) {
+        estimator.Add(i % 4 ? 1.23 : 9.0);
+    }
+
+    CHECK(!estimator.Get());
+    estimator.Add(1.23);
+    CHECK(estimator.Get() && std::abs(*estimator.Get() - 1.23) < 0.006);
+    projector.SetPitch(*estimator.Get());
+    CHECK(std::abs(projector.params().pitch - 1.23) < 0.006);
 
     // The distortion model of a wide camera is not valid near the corner
     erfnet::CameraParams wide = params;
