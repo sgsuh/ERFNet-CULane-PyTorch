@@ -18,6 +18,8 @@ struct DetectorConfig {
     float threshold = 0.3f;  // Minimum lane probability
     bool fit = false;        // Fit a line to each lane, see FitParams
     bool marking = false;    // Find stop lines and crosswalks
+    bool ego = false;        // Keep only stop lines and crosswalks on the path of the vehicle, needs marking
+    float center = 0.5f;     // Column of the driving direction / width of the frame
     Provider provider = Provider::kTensorrt;
 
     // TensorRT only

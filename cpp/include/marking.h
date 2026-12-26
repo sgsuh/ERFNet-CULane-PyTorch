@@ -18,4 +18,8 @@ std::vector<Line> FindStopLines(const cv::Mat& marking_map);
 // Convex polygon of each crosswalk, stripes are grouped
 std::vector<Line> FindCrosswalks(const cv::Mat& marking_map);
 
+// Whether a stop line or a crosswalk crosses the path of the vehicle. The vehicle is assumed to go straight ahead, so
+// the path is the column center_x. Detected lanes are not used, since they are often missing or wrong at intersections.
+bool IsOnPath(const Line& marking, double center_x);
+
 }  // namespace erfnet

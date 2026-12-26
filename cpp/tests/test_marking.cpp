@@ -47,6 +47,16 @@ int main(int argc, char** argv)
         CHECK(box == cv::Rect(200, 130, 373, 31) || box == cv::Rect(380, 60, 150, 6));
     }
 
+    // Stop lines and crosswalks on the path of the vehicle
+    CHECK(erfnet::IsOnPath(stop_lines[0], 480));
+    CHECK(!erfnet::IsOnPath({{0, 180}, {440, 180}}, 480) && !erfnet::IsOnPath({{520, 180}, {900, 180}}, 480));
+    CHECK(erfnet::IsOnPath({{520, 180}, {900, 180}}, 560) && !erfnet::IsOnPath({}, 480));
+    CHECK(erfnet::IsOnPath({{200, 130}, {572, 130}, {572, 160}, {200, 160}}, 480));
+    CHECK(!erfnet::IsOnPath({{600, 130}, {900, 130}, {900, 160}, {600, 160}}, 480));
+
+    // Its bounding box is on the path, but the crosswalk itself is on the right
+    CHECK(!erfnet::IsOnPath({{470, 60}, {600, 60}, {900, 160}, {700, 160}}, 440));
+
     // Ground points are projected to the image by OpenCV and converted back
     erfnet::CameraParams params = erfnet::LoadCamera(argv[1]);
     params.pitch = 2.0;

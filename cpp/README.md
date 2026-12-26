@@ -50,6 +50,7 @@ Remove the cache directory when the versions in `Dockerfile` are changed.
 | `--save_mask` | save lane maps (0: background, 1 ~ 4: L2, L1, R1, R2) instead of overlay images |
 | `--show` | show overlay images in a window (needs access to a display) |
 | `--marking` | find stop lines and crosswalks, the model must be exported with `--marking` or without `--lane_only` |
+| `--ego` | keep only stop lines and crosswalks on the path of the vehicle, needs `--marking` |
 | `--camera` | camera calibration file to calculate distances, see [camera_example.cfg](camera_example.cfg) |
 | `--result` | file to save lanes, stop lines and crosswalks, needs `--fit` or `--curve` |
 | `--provider` | `tensorrt` (default), `cuda` or `cpu` |
@@ -81,7 +82,11 @@ docker run --rm --gpus all -u $(id -u):$(id -g) \
   Points above the horizon or farther than 100 m are `null`.
 - `distance` of a stop line is measured at the part closest to the driving direction. For a crosswalk it is the nearest
   edge ahead of the vehicle, or the nearest edge if the crosswalk is not ahead.
-- Stop lines and crosswalks of other roads are also reported. Use the left coordinate of `ground` to select them.
+- Stop lines and crosswalks of other lanes and roads are also reported. Add `--ego` to keep only those on the path of
+  the vehicle.
+- `--ego` assumes that the vehicle goes straight ahead and the camera faces forward: the path is the center column of
+  the image, or `cx` of the camera file. Detected lanes are not used because they are often missing or wrong at
+  intersections. It can be wrong far ahead on curves, when turning, or when a vehicle ahead hides the marking.
 - The road is assumed to be flat, so distances are wrong on slopes. `camera_height` must be measured from the ground:
   an error of 10% makes all distances wrong by 10%.
 - If `pitch` is unknown, set it to 0 and drive on a straight and flat road. The pitch estimated from the lanes is

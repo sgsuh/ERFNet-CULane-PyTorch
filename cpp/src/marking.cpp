@@ -20,6 +20,9 @@ constexpr int kCrosswalkMinWidth = 60;
 constexpr int kCrosswalkMinArea = 200;
 constexpr double kCrosswalkMinOverlap = 0.3;
 
+constexpr double kPathHalfWidth = 30.0;
+constexpr double kPathMinOverlap = 0.3;
+
 struct Blob {
     cv::Rect box;
     int area = 0;
@@ -223,6 +226,55 @@ std::vector<Line> FindCrosswalks(const cv::Mat& marking_map)
     }
 
     return polygons;
+}
+
+bool IsOnPath(const Line& marking, double center_x)
+{
+    if (marking.size() < 2) {
+        return false;
+    }
+
+    const auto is_covered = [&](double left, double right) {
+        const double overlap = std::min(right, center_x + kPathHalfWidth) - std::max(left, center_x - kPathHalfWidth);
+
+        return overlap >= kPathMinOverlap * 2.0 * kPathHalfWidth;
+    };
+
+    // Stop line
+    if (marking.size() == 2) {
+        return is_covered(std::min(marking[0].x, marking[1].x), std::max(marking[0].x, marking[1].x));
+    }
+
+    // A crosswalk can be slanted, so its width is checked at each row
+    const cv::Rect box = cv::boundingRect(marking);
+
+    for (int y = box.y; y < box.y + box.height; ++y) {
+        double left = box.x + box.width;
+        double right = box.x;
+
+        for (size_t i = 0; i < marking.size(); ++i) {
+            cv::Point a = marking[i];
+            cv::Point b = marking[(i + 1) % marking.size()];
+
+            if (a.y > b.y) {
+                std::swap(a, b);
+            }
+
+            if (y < a.y || y > b.y) {
+                continue;
+            }
+
+            const double x = a.y == b.y ? a.x : a.x + static_cast<double>(b.x - a.x) * (y - a.y) / (b.y - a.y);
+            left = std::min({left, x, a.y == b.y ? static_cast<double>(b.x) : x});
+            right = std::max({right, x, a.y == b.y ? static_cast<double>(b.x) : x});
+        }
+
+        if (is_covered(left, right)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 }  // namespace erfnet

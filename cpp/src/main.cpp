@@ -32,6 +32,7 @@ const char* kKeys =
     "{fit         |      | fit a straight line to each lane (not suitable for curves) }"
     "{curve       |      | same as --fit, but fit a curve to clearly bent lanes }"
     "{marking     |      | find stop lines and crosswalks, needs a model exported with --marking or without --lane_only }"
+    "{ego         |      | keep only stop lines and crosswalks on the path of the vehicle, needs --marking }"
     "{camera      |      | camera calibration file to calculate distances, see camera_example.cfg }"
     "{result      |      | file to save lanes, stop lines and crosswalks as a json per line }"
     "{provider    | tensorrt | tensorrt, cuda or cpu }"
@@ -392,6 +393,7 @@ int Run(int argc, char** argv)
     config.fit_params.curve = parser.has("curve");
     config.fit = parser.has("fit") || config.fit_params.curve;
     config.marking = parser.has("marking");
+    config.ego = parser.has("ego");
     config.provider = ParseProvider(parser.get<std::string>("provider"));
     config.cache_dir = parser.get<std::string>("cache");
 
@@ -425,6 +427,9 @@ int Run(int argc, char** argv)
 
     if (!camera.empty()) {
         projector = std::make_unique<erfnet::GroundProjector>(erfnet::LoadCamera(camera));
+
+        // The driving direction is at the principal point if the camera faces forward
+        config.center = static_cast<float>(projector->params().cx / projector->params().image_size.width);
     }
 
     if (!result_path.empty()) {

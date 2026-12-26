@@ -135,6 +135,10 @@ LaneDetector::LaneDetector(const DetectorConfig& config) : config_(config), env_
                {kInputShape.begin(), kInputShape.end()}, "input");
     has_marking_ = !lane_only_ || session_.GetOutputCount() == kMarkingOutputNames.size();
 
+    if (config_.ego && !config_.marking) {
+        throw std::invalid_argument("ego needs marking");
+    }
+
     if (config_.marking && !has_marking_) {
         throw std::runtime_error("the model has no marking output, export it with --marking");
     }
@@ -182,6 +186,14 @@ LaneResult LaneDetector::Detect(const cv::Mat& frame)
     if (config_.marking) {
         result.stop_lines = FindStopLines(result.marking_map);
         result.crosswalks = FindCrosswalks(result.marking_map);
+
+        if (config_.ego) {
+            const auto is_other = [&](const Line& line) { return !IsOnPath(line, config_.center * kWidth); };
+
+            for (std::vector<Line>* lines : {&result.stop_lines, &result.crosswalks}) {
+                lines->erase(std::remove_if(lines->begin(), lines->end(), is_other), lines->end());
+            }
+        }
     }
 
     result.postprocess_ms += ElapsedMs(fit_start);
