@@ -32,6 +32,7 @@ const char* kKeys =
     "{fit         |      | fit a straight line to each lane (not suitable for curves) }"
     "{curve       |      | same as --fit, but fit a curve to clearly bent lanes }"
     "{marking     |      | find stop lines and crosswalks, needs a model exported with --marking or without --lane_only }"
+    "{stop_threshold | 0.35 | minimum probability of stop lines, a lower value finds more but also more wrong ones }"
     "{ego         |      | keep only stop lines and crosswalks on the path of the vehicle, needs --marking }"
     "{camera      |      | camera calibration file to calculate distances, see camera_example.cfg }"
     "{result      |      | file to save lanes, stop lines and crosswalks as a json per line }"
@@ -393,6 +394,7 @@ int Run(int argc, char** argv)
     config.fit_params.curve = parser.has("curve");
     config.fit = parser.has("fit") || config.fit_params.curve;
     config.marking = parser.has("marking");
+    config.stop_threshold = parser.get<float>("stop_threshold");
     config.ego = parser.has("ego");
     config.provider = ParseProvider(parser.get<std::string>("provider"));
     config.cache_dir = parser.get<std::string>("cache");

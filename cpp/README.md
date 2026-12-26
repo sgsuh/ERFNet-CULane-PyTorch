@@ -19,6 +19,8 @@ Without it, the segmentation probabilities are also available in `LaneResult`.
 
 To find stop lines and crosswalks, use `--marking` instead of `--lane_only`.
 
+Models exported with `--marking` by an older version must be exported again.
+
 ### 2. Build
 
 Unit tests are executed during the build.
@@ -37,6 +39,7 @@ docker run --rm --gpus all -u $(id -u):$(id -g) \
 ```
 
 The first start takes about 20 seconds to build the TensorRT engine. It is saved in `--cache` and reused after that.
+Engines with `fp16` are not exactly the same after each build, so lanes can move slightly (about 1 pixel on average).
 Remove the cache directory when the versions in `Dockerfile` are changed.
 
 | Option | Description |
@@ -50,6 +53,7 @@ Remove the cache directory when the versions in `Dockerfile` are changed.
 | `--save_mask` | save lane maps (0: background, 1 ~ 4: L2, L1, R1, R2) instead of overlay images |
 | `--show` | show overlay images in a window (needs access to a display) |
 | `--marking` | find stop lines and crosswalks, the model must be exported with `--marking` or without `--lane_only` |
+| `--stop_threshold` | minimum probability of stop lines (default 0.35), see below |
 | `--ego` | keep only stop lines and crosswalks on the path of the vehicle, needs `--marking` |
 | `--camera` | camera calibration file to calculate distances, see [camera_example.cfg](camera_example.cfg) |
 | `--result` | file to save lanes, stop lines and crosswalks, needs `--fit` or `--curve` |
@@ -84,6 +88,15 @@ docker run --rm --gpus all -u $(id -u):$(id -g) \
   edge ahead of the vehicle, or the nearest edge if the crosswalk is not ahead.
 - Stop lines and crosswalks of other lanes and roads are also reported. Add `--ego` to keep only those on the path of
   the vehicle.
+- Lower `--stop_threshold` to find more stop lines. On 1000 validation images of the segmentation dataset, for stop lines
+  on the path of the vehicle:
+
+  | `--stop_threshold` | Found | Wrong |
+  |---|---|---|
+  | 1 (only the most probable class) | 88% (150 / 171) | 6 |
+  | 0.35 | 91% (155 / 171) | 7 |
+  | 0.25 | 94% (161 / 171) | 13 |
+
 - `--ego` assumes that the vehicle goes straight ahead and the camera faces forward: the path is the center column of
   the image, or `cx` of the camera file. Detected lanes are not used because they are often missing or wrong at
   intersections. It can be wrong far ahead on curves, when turning, or when a vehicle ahead hides the marking.

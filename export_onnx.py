@@ -29,9 +29,13 @@ class LaneOnly(torch.nn.Module):
         lane_prob, lane_index = torch.softmax(output, dim = 1)[:, 1:, :-2, :].max(dim = 1)
 
         if self.marking:
-            marking = self.model.seg_decoder(feature)[:, :, :-2, :].argmax(dim = 1)
+            prob = torch.softmax(self.model.seg_decoder(feature), dim = 1)[:, :, :-2, :]
+            marking = prob.argmax(dim = 1)
 
-            return lane_prob, lane_index.to(torch.uint8), marking.to(torch.uint8)
+            # Stop lines are thin and often not the maximum, so cpp/ also needs their probability
+            stop_line_prob = prob[:, 2] * (prob[:, 2] >= prob[:, 3])
+
+            return lane_prob, lane_index.to(torch.uint8), marking.to(torch.uint8), stop_line_prob
 
         return lane_prob, lane_index.to(torch.uint8)
 
@@ -86,7 +90,7 @@ if __name__ == "__main__":
         model = LaneOnly(model, args.marking).eval()
         dummy_input = torch.zeros(args.batch_size, 272, 960, 3, dtype = torch.uint8).cuda()
         input_names = ['frame']
-        output_names = ['lane_prob', 'lane_index'] + (['marking'] if args.marking else [])
+        output_names = ['lane_prob', 'lane_index'] + (['marking', 'stop_line_prob'] if args.marking else [])
 
     onnx_path = args.onnx_path
 

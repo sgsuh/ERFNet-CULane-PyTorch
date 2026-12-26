@@ -25,7 +25,7 @@ const std::array<const char*, 1> kInputNames = {"erfnet_input"};
 const std::vector<const char*> kOutputNames = {"estimation", "segmentation"};
 const std::array<const char*, 1> kLaneOnlyInputNames = {"frame"};
 const std::vector<const char*> kLaneOnlyOutputNames = {"lane_prob", "lane_index"};
-const std::vector<const char*> kMarkingOutputNames = {"lane_prob", "lane_index", "marking"};
+const std::vector<const char*> kMarkingOutputNames = {"lane_prob", "lane_index", "marking", "stop_line_prob"};
 const std::array<int64_t, 4> kInputShape = {1, kInputHeight, kWidth, 3};
 
 using Clock = std::chrono::steady_clock;
@@ -140,7 +140,7 @@ LaneDetector::LaneDetector(const DetectorConfig& config) : config_(config), env_
     }
 
     if (config_.marking && !has_marking_) {
-        throw std::runtime_error("the model has no marking output, export it with --marking");
+        throw std::runtime_error("the model has no marking and stop_line_prob outputs, export it again with --marking");
     }
 
     // Padded rows stay zero
@@ -225,7 +225,10 @@ void LaneDetector::RunFull(LaneResult& result, cv::Mat& lane_prob)
         uchar* marking = result.marking_map.ptr<uchar>();
 
         for (int i = 0; i < kHeight * kWidth; ++i, seg += kSegClasses) {
-            marking[i] = static_cast<uchar>(std::max_element(seg, seg + kSegClasses) - seg);
+            const float stop_line = seg[kMarkingStopLine];
+            marking[i] = stop_line >= config_.stop_threshold && stop_line >= seg[kMarkingCrosswalk]
+                             ? static_cast<uchar>(kMarkingStopLine)
+                             : static_cast<uchar>(std::max_element(seg, seg + kSegClasses) - seg);
         }
     }
 
@@ -271,7 +274,13 @@ void LaneDetector::RunLaneOnly(LaneResult& result, cv::Mat& lane_prob)
 
     if (config_.marking) {
         result.marking_map.create(kHeight, kWidth, CV_8UC1);
-        std::copy_n(outputs[2].GetTensorData<uint8_t>(), kHeight * kWidth, result.marking_map.ptr<uchar>());
+        const uint8_t* src_marking = outputs[2].GetTensorData<uint8_t>();
+        const float* src_stop_line = outputs[3].GetTensorData<float>();
+        uchar* marking = result.marking_map.ptr<uchar>();
+
+        for (int i = 0; i < kHeight * kWidth; ++i) {
+            marking[i] = src_stop_line[i] >= config_.stop_threshold ? static_cast<uchar>(kMarkingStopLine) : src_marking[i];
+        }
     }
 
     const float* src_prob = outputs[0].GetTensorData<float>();
